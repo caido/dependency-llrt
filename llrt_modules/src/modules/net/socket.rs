@@ -8,6 +8,8 @@ use rquickjs::{
     prelude::{Opt, Rest, This},
     Class, Ctx, Error, Exception, Function, Object, Result, Value,
 };
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::{
@@ -272,7 +274,12 @@ impl<'js> Socket<'js> {
                         let stream = UnixStream::connect(path).await.or_throw(&ctx3)?;
                         Self::process_unix_stream(&this2, &ctx3, stream, allow_half_open)
                     }
-                    #[cfg(not(unix))]
+                    #[cfg(windows)]
+                    {
+                        let named_pipe = ClientOptions::new().open(path).or_throw(&ctx3)?;
+                        Self::process_windows_stream(&this2, &ctx3, named_pipe, allow_half_open)
+                    }
+                    #[cfg(not(any(unix, windows)))]
                     {
                         _ = path;
                         return Err(Exception::throw_type(
@@ -351,6 +358,17 @@ impl<'js> Socket<'js> {
         this: &Class<'js, Self>,
         ctx: &Ctx<'js>,
         stream: UnixStream,
+        allow_half_open: bool,
+    ) -> Result<(Receiver<bool>, Receiver<bool>)> {
+        let (reader, writer) = stream.into_split();
+        Self::process_stream(this, ctx, reader, writer, allow_half_open)
+    }
+
+    #[cfg(windows)]
+    pub fn process_windows_stream(
+        this: &Class<'js, Self>,
+        ctx: &Ctx<'js>,
+        stream: NamedPipeClient,
         allow_half_open: bool,
     ) -> Result<(Receiver<bool>, Receiver<bool>)> {
         let (reader, writer) = stream.into_split();
